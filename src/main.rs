@@ -1,20 +1,18 @@
-//! SigmaOS-aptkit — CLI over the persistent aptkit store.
+//! SigmaOS-aptkit — apt transaction CLI.
 //!
 //! Commands:
-//!   aptkit add <id> <name> [kind] [detail]
-//!   aptkit list
-//!   event add <id> <subject> [detail] [timestamp]
-//!   event list
-//!   stats
+//!   aptkit install [--simulate] PKG...
+//!   aptkit remove  [--simulate] PKG...
+//!   aptkit purge   [--simulate] PKG...
+//!   aptkit upgrade [--simulate] PKG...
 //!
-//! Store location: `--store PATH`, `$SIGMAOS_APTKIT_STORE`, else
-//! `$XDG_STATE_HOME/sigmaos/aptkit.db` (default `~/.local/state/...`).
+//! `--simulate` runs `apt-get -s` (no changes); without it the
+//! transaction commits via `apt-get -y`. Backend: `apt-get`,
+//! overridable with `SIGMAOS_APT_GET`.
 
-use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use aptkit::{Aptkit, AptkitItem, Event};
+use aptkit::{Aptkit, Transaction};
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("aptkit: {msg}");
@@ -23,142 +21,63 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: aptkit [--store PATH] <command>\n\
+        "usage: aptkit <command> [--simulate] PKG...\n\
          \n\
          commands:\n\
-         \x20 aptkit add <id> <name> [kind] [detail]\n\
-         \x20 aptkit list\n\
-         \x20 event add <id> <subject> [detail] [timestamp]\n\
-         \x20 event list\n\
-         \x20 stats"
+         \x20 install   install packages\n\
+         \x20 remove    remove packages (config kept)\n\
+         \x20 purge     remove packages and config\n\
+         \x20 upgrade   upgrade named packages only\n\
+         \n\
+         options:\n\
+         \x20 --simulate  preview with apt-get -s (default: commit)"
     );
     std::process::exit(2);
 }
 
-fn store_path(args: &[String]) -> Result<(PathBuf, Vec<String>), ExitCode> {
-    let mut path = std::env::var("SIGMAOS_APTKIT_STORE")
-        .map(PathBuf::from)
-        .ok()
-        .or_else(|| {
-            std::env::var("XDG_STATE_HOME")
-                .ok()
-                .map(|d| PathBuf::from(d).join("sigmaos/aptkit.db"))
-        })
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/state/sigmaos/aptkit.db"))
-        })
-        .unwrap_or_else(|| PathBuf::from("aptkit.db"));
-    let mut rest = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--store" {
-            match it.next() {
-                Some(p) => path = PathBuf::from(p),
-                None => return Err(fail("--store requires a path")),
-            }
-        } else {
-            rest.push(a.clone());
-        }
-    }
-    Ok((path, rest))
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
         usage();
     }
-    let (path, rest) = match store_path(&args) {
-        Ok(v) => v,
-        Err(code) => return code,
-    };
-    let mut store = match Aptkit::load_from(&path) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
-    };
-    let (cmd, rest) = match rest.split_first() {
-        Some((c, sub)) => (c.as_str(), sub),
-        None => usage(),
-    };
 
-    let mut dirty = false;
-    match cmd {
-        "aptkit" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, name) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(n)) => (i.clone(), n.clone()),
-                    _ => usage(),
-                };
-                let kind = rest.get(3).cloned().unwrap_or_else(|| "default".into());
-                let detail = rest.get(4).cloned().unwrap_or_default();
-                match store.add_aptkit_item(AptkitItem {
-                    id,
-                    name,
-                    kind,
-                    detail,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
-            }
-            Some("list") => {
-                for m in store.aptkits() {
-                    println!("{}\t{}\t{}\t{}", m.id, m.name, m.kind, m.detail);
-                }
-            }
-            _ => usage(),
-        },
-        "event" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, subject) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(s)) => (i.clone(), s.clone()),
-                    _ => usage(),
-                };
-                let detail = rest.get(3).cloned().unwrap_or_default();
-                let timestamp = match rest.get(4) {
-                    Some(t) => match t.parse::<u64>() {
-                        Ok(v) => v,
-                        Err(_) => return fail(format!("invalid timestamp: {t}")),
-                    },
-                    None => now(),
-                };
-                match store.add_event(Event {
-                    id,
-                    subject,
-                    detail,
-                    timestamp,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
-            }
-            Some("list") => {
-                for e in store.events() {
-                    println!("{}\t{}\t{}\t{}", e.id, e.subject, e.timestamp, e.detail);
-                }
-            }
-            _ => usage(),
-        },
-        "stats" => {
-            println!("aptkits: {}", store.aptkit_item_count());
-            println!("events: {}", store.event_count());
-        }
+    let action = args[0].as_str();
+    let rest = &args[1..];
+    let simulate = rest.iter().any(|a| a == "--simulate");
+    let pkgs: Vec<&str> = rest
+        .iter()
+        .map(String::as_str)
+        .filter(|a| *a != "--simulate")
+        .collect();
+    if pkgs.is_empty() {
+        return fail("no packages given");
+    }
+
+    let mut tx = Transaction::new();
+    let res = match action {
+        "install" => pkgs.iter().try_for_each(|p| tx.install(*p)),
+        "remove" => pkgs.iter().try_for_each(|p| tx.remove(*p)),
+        "purge" => pkgs.iter().try_for_each(|p| tx.purge(*p)),
+        "upgrade" => pkgs.iter().try_for_each(|p| tx.upgrade(*p)),
         _ => usage(),
+    };
+    if let Err(e) = res {
+        return fail(e);
     }
 
-    if dirty {
-        if let Err(e) = store.save_to(&path) {
-            return fail(format!("cannot save {}: {e}", path.display()));
+    let kit = Aptkit::new();
+    if simulate {
+        match kit.simulate(&tx) {
+            Ok(out) => {
+                print!("{out}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(e),
+        }
+    } else {
+        match kit.commit(&tx) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(e),
         }
     }
-    ExitCode::SUCCESS
 }

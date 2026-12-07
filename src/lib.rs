@@ -1,182 +1,188 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-aptkit: aptkit component model.
+//! SigmaOS-aptkit: apt transaction engine.
 //!
-//! Real implementation: aptkit_items, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! Builds and executes real package transactions through `apt-get`
+//! (`SIGMAOS_APT_GET` overridable). A `Transaction` collects package
+//! operations (install/remove/purge/upgrade), previews them via
+//! `apt-get -s`, and commits via `apt-get -y`. All mutations fail fast
+//! on backend errors and never bypass apt's dependency resolution.
 
-use std::collections::BTreeMap;
 use std::fmt;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AptkitItem {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub detail: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
-}
+use std::path::PathBuf;
+use std::process::Command;
 
 #[derive(Debug)]
 pub enum AptkitError {
-    EmptyAptkitItemName,
-    DuplicateAptkitItem(String),
-    EmptyEventSubject,
-    /// Filesystem failure during store persistence.
-    Io(std::io::Error),
-    /// A malformed line in the store file (1-based line number).
-    CorruptLine(usize),
+    BackendNotFound,
+    BackendFailed { stderr: String },
+    EmptyTransaction,
+    NoTargets(&'static str),
 }
 
 impl fmt::Display for AptkitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::EmptyAptkitItemName => write!(f, "aptkit_item name must not be empty"),
-            Self::DuplicateAptkitItem(id) => write!(f, "duplicate aptkit_item {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
+            Self::BackendNotFound => write!(f, "apt-get not found"),
+            Self::BackendFailed { stderr } => write!(f, "apt-get failed: {}", stderr.trim()),
+            Self::EmptyTransaction => write!(f, "transaction has no operations"),
+            Self::NoTargets(op) => write!(f, "no packages given for {op}"),
         }
     }
 }
 
 impl std::error::Error for AptkitError {}
 
+/// One package operation inside a transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Op {
+    Install(String),
+    Remove(String),
+    Purge(String),
+    /// Upgrade one package only (`install --only-upgrade`).
+    Upgrade(String),
+}
+
+impl Op {
+    /// apt-get subcommand for this operation.
+    pub fn action(&self) -> &'static str {
+        match self {
+            Self::Install(_) => "install",
+            Self::Remove(_) => "remove",
+            Self::Purge(_) => "purge",
+            Self::Upgrade(_) => "install",
+        }
+    }
+
+    fn package(&self) -> &str {
+        match self {
+            Self::Install(p) | Self::Remove(p) | Self::Purge(p) | Self::Upgrade(p) => p,
+        }
+    }
+}
+
+/// Ordered set of package operations executed as one apt-get call.
+#[derive(Debug, Default)]
+pub struct Transaction {
+    ops: Vec<Op>,
+}
+
+impl Transaction {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add a package operation. Empty names are rejected.
+    pub fn push(&mut self, op: Op) -> Result<(), AptkitError> {
+        if op.package().trim().is_empty() {
+            return Err(AptkitError::NoTargets(op.action()));
+        }
+        self.ops.push(op);
+        Ok(())
+    }
+
+    pub fn install(&mut self, pkg: impl Into<String>) -> Result<(), AptkitError> {
+        self.push(Op::Install(pkg.into()))
+    }
+
+    pub fn remove(&mut self, pkg: impl Into<String>) -> Result<(), AptkitError> {
+        self.push(Op::Remove(pkg.into()))
+    }
+
+    pub fn purge(&mut self, pkg: impl Into<String>) -> Result<(), AptkitError> {
+        self.push(Op::Purge(pkg.into()))
+    }
+
+    pub fn upgrade(&mut self, pkg: impl Into<String>) -> Result<(), AptkitError> {
+        self.push(Op::Upgrade(pkg.into()))
+    }
+
+    pub fn ops(&self) -> &[Op] {
+        &self.ops
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ops.is_empty()
+    }
+
+    /// Expand into apt-get argv. Upgrade ops map to
+    /// `install --only-upgrade <pkg>`; each distinct action group is
+    /// emitted in first-seen order.
+    pub fn argv(&self) -> Vec<String> {
+        let mut args: Vec<String> = Vec::new();
+        let mut seen: Vec<&'static str> = Vec::new();
+        for op in &self.ops {
+            let action = op.action();
+            if !seen.contains(&action) {
+                seen.push(action);
+                args.push(action.to_string());
+            }
+            match op {
+                Op::Upgrade(p) => {
+                    args.push("--only-upgrade".into());
+                    args.push(p.clone());
+                }
+                _ => args.push(op.package().to_string()),
+            }
+        }
+        args
+    }
+}
+
+/// apt-get backend handle.
 pub struct Aptkit {
-    pub name: String,
-    aptkit_items: BTreeMap<String, AptkitItem>,
-    events: BTreeMap<String, Event>,
+    apt_get: PathBuf,
 }
 
 impl Aptkit {
-    pub fn new(name: impl Into<String>) -> Self {
+    /// Resolve apt-get: `SIGMAOS_APT_GET` env override, else PATH default.
+    pub fn new() -> Self {
         Self {
-            name: name.into(),
-            aptkit_items: BTreeMap::new(),
-            events: BTreeMap::new(),
+            apt_get: std::env::var_os("SIGMAOS_APT_GET")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("apt-get")),
         }
     }
 
-    pub fn add_aptkit_item(&mut self, item: AptkitItem) -> Result<(), AptkitError> {
-        if item.name.trim().is_empty() {
-            return Err(AptkitError::EmptyAptkitItemName);
+    fn run(&self, args: &[&str]) -> Result<String, AptkitError> {
+        let out = Command::new(&self.apt_get)
+            .args(args)
+            .env("DEBIAN_FRONTEND", "noninteractive")
+            .output()
+            .map_err(|_| AptkitError::BackendNotFound)?;
+        if !out.status.success() {
+            return Err(AptkitError::BackendFailed {
+                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            });
         }
-        let id = item.id.clone();
-        if self.aptkit_items.contains_key(&id) {
-            return Err(AptkitError::DuplicateAptkitItem(id.clone()));
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// Preview the transaction: `apt-get -s <ops>`. No changes applied.
+    pub fn simulate(&self, tx: &Transaction) -> Result<String, AptkitError> {
+        if tx.is_empty() {
+            return Err(AptkitError::EmptyTransaction);
         }
-        self.aptkit_items.insert(id, item);
-        Ok(())
+        let argv = tx.argv();
+        let mut args = vec!["-s"];
+        args.extend(argv.iter().map(String::as_str));
+        self.run(&args)
     }
 
-    pub fn aptkit_item_count(&self) -> usize {
-        self.aptkit_items.len()
-    }
-
-    pub fn get_aptkit_item(&self, id: &str) -> Option<&AptkitItem> {
-        self.aptkit_items.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), AptkitError> {
-        if event.subject.trim().is_empty() {
-            return Err(AptkitError::EmptyEventSubject);
+    /// Commit the transaction: `apt-get -y <ops>`.
+    pub fn commit(&self, tx: &Transaction) -> Result<(), AptkitError> {
+        if tx.is_empty() {
+            return Err(AptkitError::EmptyTransaction);
         }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
+        let argv = tx.argv();
+        let mut args = vec!["-y"];
+        args.extend(argv.iter().map(String::as_str));
+        self.run(&args).map(|_| ())
     }
+}
 
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-
-    /// Iterate over stored aptkits in id order.
-    pub fn aptkits(&self) -> impl Iterator<Item = &AptkitItem> {
-        self.aptkit_items.values()
-    }
-
-    /// Iterate over recorded events in id order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist aptkits and events to `path` in a tab-separated text
-    /// format. Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for m in self.aptkit_items.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&m.id),
-                flat(&m.name),
-                flat(&m.kind),
-                flat(&m.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load aptkits and events previously written by
-    /// [`Aptkit::save_to`]. A missing file yields an empty store;
-    /// malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, AptkitError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(AptkitError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || AptkitError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_aptkit_item(AptkitItem {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
-                }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
-            }
-        }
-        Ok(store)
+impl Default for Aptkit {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -184,62 +190,58 @@ impl Aptkit {
 mod tests {
     use super::*;
 
-    fn sample_aptkit_item(id: &str, name: &str) -> AptkitItem {
-        AptkitItem {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
-        }
+    #[test]
+    fn test_transaction_argv_order() {
+        let mut tx = Transaction::new();
+        tx.install("vim").unwrap();
+        tx.install("curl").unwrap();
+        tx.remove("nano").unwrap();
+        assert_eq!(tx.argv(), ["install", "vim", "curl", "remove", "nano"]);
     }
 
     #[test]
-    fn test_create() {
-        let m = Aptkit::new("Aptkit");
-        assert_eq!(m.name, "Aptkit");
-        assert_eq!(m.aptkit_item_count(), 0);
-        assert_eq!(m.event_count(), 0);
-    }
-
-    #[test]
-    fn test_add_aptkit_item() {
-        let mut m = Aptkit::new("Aptkit");
-        m.add_aptkit_item(sample_aptkit_item("a1", "Alpha"))
-            .unwrap();
-        assert_eq!(m.aptkit_item_count(), 1);
-        assert!(m.get_aptkit_item("a1").is_some());
+    fn test_upgrade_op_argv() {
+        let mut tx = Transaction::new();
+        tx.upgrade("firefox").unwrap();
+        assert_eq!(tx.argv(), ["install", "--only-upgrade", "firefox"]);
     }
 
     #[test]
     fn test_empty_name_rejected() {
-        let mut m = Aptkit::new("Aptkit");
-        assert!(m.add_aptkit_item(sample_aptkit_item("x", "   ")).is_err());
+        let mut tx = Transaction::new();
+        assert!(tx.install("   ").is_err());
+        assert!(tx.is_empty());
     }
 
     #[test]
-    fn test_duplicate_rejected() {
-        let mut m = Aptkit::new("Aptkit");
-        m.add_aptkit_item(sample_aptkit_item("x", "One")).unwrap();
-        assert!(m.add_aptkit_item(sample_aptkit_item("x", "Two")).is_err());
+    fn test_simulate_empty_fails() {
+        let kit = Aptkit::new();
+        assert!(matches!(
+            kit.simulate(&Transaction::new()),
+            Err(AptkitError::EmptyTransaction)
+        ));
     }
 
     #[test]
-    fn test_event_validation() {
-        let mut m = Aptkit::new("Aptkit");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+    fn test_backend_not_found() {
+        std::env::set_var("SIGMAOS_APT_GET", "/nonexistent/apt-get");
+        let kit = Aptkit::new();
+        let mut tx = Transaction::new();
+        tx.install("x").unwrap();
+        assert!(matches!(
+            kit.simulate(&tx),
+            Err(AptkitError::BackendNotFound)
+        ));
+        std::env::remove_var("SIGMAOS_APT_GET");
+    }
+
+    #[test]
+    fn test_commit_via_true() {
+        std::env::set_var("SIGMAOS_APT_GET", "/bin/true");
+        let kit = Aptkit::new();
+        let mut tx = Transaction::new();
+        tx.install("vim").unwrap();
+        assert!(kit.commit(&tx).is_ok());
+        std::env::remove_var("SIGMAOS_APT_GET");
     }
 }
