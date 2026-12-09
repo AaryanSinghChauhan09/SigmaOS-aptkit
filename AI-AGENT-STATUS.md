@@ -8,16 +8,16 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-aptkit
 - **Description:** APT kit component for SigmaOS
-- **Implementation:** Rust crate — 2 source file(s), ~332 LOC
+- **Implementation:** Rust crate — 2 source file(s), ~372 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 3
-- **Last commit:** docs: refresh AI-AGENT-STATUS.md (generated status, connections, agent rules) (3 minutes ago)
+- **Last commit:** Transaction: one apt-get invocation per action group (2 minutes ago)
 - **Working tree:** clean
 
 ## Connection status
 
 - **Origin:** https://github.com/AaryanSinghChauhan09/SigmaOS-aptkit.git
-- **Unpushed commits:** 2
+- **Unpushed commits:** 0
 - **Registry:** declared in COMPONENTS.toml
 - **Interconnect:** `tools-sigmaos.sh` present
 - **Provides:** component
