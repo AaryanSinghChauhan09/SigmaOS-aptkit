@@ -105,27 +105,29 @@ impl Transaction {
         self.ops.is_empty()
     }
 
-    /// Expand into apt-get argv. Upgrade ops map to
-    /// `install --only-upgrade <pkg>`; each distinct action group is
-    /// emitted in first-seen order.
-    pub fn argv(&self) -> Vec<String> {
-        let mut args: Vec<String> = Vec::new();
-        let mut seen: Vec<&'static str> = Vec::new();
+    /// Expand into apt-get argv GROUPS — one invocation per action.
+    /// apt-get accepts a single command per call, so a transaction
+    /// mixing install/remove/purge/upgrade becomes multiple invocations
+    /// in first-seen action order. Upgrade ops group under
+    /// `install --only-upgrade`: the flag applies to the whole command,
+    /// so upgrades must never share a group with plain installs.
+    pub fn argv_groups(&self) -> Vec<Vec<String>> {
+        let mut order: Vec<usize> = Vec::new();
+        let mut groups: [Vec<String>; 4] = Default::default();
         for op in &self.ops {
-            let action = op.action();
-            if !seen.contains(&action) {
-                seen.push(action);
-                args.push(action.to_string());
+            let (gi, head): (usize, &[&str]) = match op {
+                Op::Install(_) => (0, &["install"]),
+                Op::Upgrade(_) => (1, &["install", "--only-upgrade"]),
+                Op::Remove(_) => (2, &["remove"]),
+                Op::Purge(_) => (3, &["purge"]),
+            };
+            if groups[gi].is_empty() {
+                order.push(gi);
+                groups[gi].extend(head.iter().map(|s| s.to_string()));
             }
-            match op {
-                Op::Upgrade(p) => {
-                    args.push("--only-upgrade".into());
-                    args.push(p.clone());
-                }
-                _ => args.push(op.package().to_string()),
-            }
+            groups[gi].push(op.package().to_string());
         }
-        args
+        order.into_iter().map(|g| groups[g].clone()).collect()
     }
 }
 
@@ -158,26 +160,33 @@ impl Aptkit {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
-    /// Preview the transaction: `apt-get -s <ops>`. No changes applied.
+    /// Preview the transaction: `apt-get -s <ops>` per action group.
+    /// No changes applied.
     pub fn simulate(&self, tx: &Transaction) -> Result<String, AptkitError> {
         if tx.is_empty() {
             return Err(AptkitError::EmptyTransaction);
         }
-        let argv = tx.argv();
-        let mut args = vec!["-s"];
-        args.extend(argv.iter().map(String::as_str));
-        self.run(&args)
+        let mut out = String::new();
+        for group in tx.argv_groups() {
+            let mut args = vec!["-s"];
+            args.extend(group.iter().map(String::as_str));
+            out.push_str(&self.run(&args)?);
+        }
+        Ok(out)
     }
 
-    /// Commit the transaction: `apt-get -y <ops>`.
+    /// Commit the transaction: `apt-get -y <ops>` per action group,
+    /// fail-fast on the first backend error.
     pub fn commit(&self, tx: &Transaction) -> Result<(), AptkitError> {
         if tx.is_empty() {
             return Err(AptkitError::EmptyTransaction);
         }
-        let argv = tx.argv();
-        let mut args = vec!["-y"];
-        args.extend(argv.iter().map(String::as_str));
-        self.run(&args).map(|_| ())
+        for group in tx.argv_groups() {
+            let mut args = vec!["-y"];
+            args.extend(group.iter().map(String::as_str));
+            self.run(&args)?;
+        }
+        Ok(())
     }
 }
 
@@ -192,19 +201,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_transaction_argv_order() {
+    fn test_transaction_argv_groups() {
         let mut tx = Transaction::new();
         tx.install("vim").unwrap();
         tx.install("curl").unwrap();
         tx.remove("nano").unwrap();
-        assert_eq!(tx.argv(), ["install", "vim", "curl", "remove", "nano"]);
+        tx.purge("old").unwrap();
+        tx.install("zsh").unwrap();
+        // apt-get takes ONE command per invocation — mixed ops become
+        // separate groups in first-seen order.
+        assert_eq!(
+            tx.argv_groups(),
+            vec![
+                vec![
+                    "install".to_string(),
+                    "vim".into(),
+                    "curl".into(),
+                    "zsh".into()
+                ],
+                vec!["remove".to_string(), "nano".into()],
+                vec!["purge".to_string(), "old".into()],
+            ]
+        );
     }
 
     #[test]
-    fn test_upgrade_op_argv() {
+    fn test_upgrade_op_argv_group() {
         let mut tx = Transaction::new();
+        tx.install("vim").unwrap();
         tx.upgrade("firefox").unwrap();
-        assert_eq!(tx.argv(), ["install", "--only-upgrade", "firefox"]);
+        tx.upgrade("thunderbird").unwrap();
+        // --only-upgrade applies to the whole command, so upgrades get
+        // their own group — plain installs must not be upgrade-only.
+        assert_eq!(
+            tx.argv_groups(),
+            vec![
+                vec!["install".to_string(), "vim".into()],
+                vec![
+                    "install".to_string(),
+                    "--only-upgrade".into(),
+                    "firefox".into(),
+                    "thunderbird".into()
+                ],
+            ]
+        );
     }
 
     #[test]
