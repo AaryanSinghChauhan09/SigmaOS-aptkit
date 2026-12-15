@@ -20,9 +20,7 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn usage() -> ! {
-    eprintln!(
-        "usage: aptkit <command> [--simulate] PKG...\n\
+const USAGE: &str = "usage: aptkit <command> [--simulate] PKG...\n\
          \n\
          commands:\n\
          \x20 install   install packages\n\
@@ -31,15 +29,22 @@ fn usage() -> ! {
          \x20 upgrade   upgrade named packages only\n\
          \n\
          options:\n\
-         \x20 --simulate  preview with apt-get -s (default: commit)"
-    );
+         \x20 --simulate  preview with apt-get -s (default: commit)";
+
+fn usage() -> ! {
+    eprintln!("{USAGE}");
     std::process::exit(2);
+}
+
+fn help() -> ! {
+    println!("{USAGE}");
+    std::process::exit(0);
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
-        usage();
+        help();
     }
 
     let action = args[0].as_str();
