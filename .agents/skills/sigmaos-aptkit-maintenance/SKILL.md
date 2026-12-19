@@ -1,6 +1,6 @@
 ---
 name: sigmaos-aptkit-maintenance
-description: Maintain SigmaOS-aptkit (system): APT kit component for SigmaOS
+description: "Maintain SigmaOS-aptkit (system): APT kit component for SigmaOS"
 ---
 
 # SigmaOS-aptkit Maintenance & Parity Skill
