@@ -8,10 +8,10 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-aptkit
 - **Description:** APT kit component for SigmaOS
-- **Implementation:** Rust crate — 2 source file(s), ~372 LOC
+- **Implementation:** Rust crate — 2 source file(s), ~378 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 3
-- **Last commit:** Transaction: one apt-get invocation per action group (2026-12-09)
+- **Last commit:** chore: regenerate agent skills and rules from canonical generator (2026-12-20)
 - **Working tree:** clean
 
 ## Connection status
@@ -43,3 +43,7 @@ Fleet-wide rules (apply to every change in this repo):
 - Never commit secrets/keys/tokens — env vars or a secret manager only.
 - Component docs live in the GitHub Wiki; this file is generated status,
   not prose documentation.
+- SigmaOS ships Arch-derived and Debian-derived (trixie) tracks. For
+  Debian-edition work follow the readiness gates in `STATUS.md`
+  (§4.1/§4.1a): d-i preseed parity, `--dry-run`-first destructive ops,
+  lintian/piuparts gates, signed `InRelease`, snapshot pinning.
