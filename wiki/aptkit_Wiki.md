@@ -1,6 +1,6 @@
 # SigmaOS-aptkit Component Wiki
 
-APT kit component for SigmaOS
+apt transaction engine
 
 ## Overview
 
