@@ -3,7 +3,7 @@ name = "SigmaOS-aptkit"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "APT kit component for SigmaOS"
+description = "apt transaction engine"
 upstream = []
 
 [contract]
