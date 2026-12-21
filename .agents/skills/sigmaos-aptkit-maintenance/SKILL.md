@@ -19,18 +19,18 @@ Use this skill whenever modifying `SigmaOS-aptkit` code, tests, manifests, or do
 | **Category** | Package Management |
 | **Language** | rust |
 | **License** | GPL-3.0-or-later |
-| **Tier** | Not recorded |
+| **Tier** | Tier 2 |
 | **Provides** | "component" |
 | **Depends on** | "SigmaOS-system" |
 
 ## 2. Current Status
 
-- **Working State:** Not recorded
-- **Maturity:** Not recorded
-- **Test Evidence:** Not recorded
-- **Next Milestone:** Not recorded
-- **CI Workflows:** Not recorded
-- **Git State:** Not recorded
+- **Working State:** Implemented — aptkit CLI/library present; faithful-port audit pending
+- **Maturity:** Functional; pre-parity-audit
+- **Test Evidence:** 8 cargo tests; differential parity vs installed apt reference tooling not yet audited (tracked in wiki REMAINING_WORK.md)
+- **Next Milestone:** Audit/differential-verify against the installed apt-family reference, then port gaps
+- **CI Workflows:** .github/workflows/ci.yml
+- **Git State:** `main` @ 80996b3 (uncommitted changes present)
 
 ## 3. Rules & Guidelines
 
