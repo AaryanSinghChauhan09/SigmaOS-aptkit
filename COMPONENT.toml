@@ -7,7 +7,7 @@ description = "apt transaction engine"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-aptkit"]
 depends_on = ["SigmaOS-system"]
 
 [maturity]
