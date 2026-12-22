@@ -6,7 +6,7 @@ apt transaction engine
 
 SigmaOS-aptkit is a SigmaOS component. **Language:** rust · **Tier:** 2 · **Stability:** beta
 
-**Provides:** `component`
+**Provides:** `sigmaos-aptkit`
 
 **Depends on:** `SigmaOS-system`
 
