@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** APT kit component for SigmaOS
+- **Description:** apt transaction engine
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-aptkit` · Version `0.1.0` · Kind `sources_manager` · Category `Package Management`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No

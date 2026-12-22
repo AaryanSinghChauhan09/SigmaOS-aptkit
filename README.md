@@ -1,6 +1,6 @@
 # SigmaOS-aptkit
 
-- **Description:** APT kit component for SigmaOS
+- **Description:** apt transaction engine
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~378 non-empty LOC
 - **Tests:** `tests/` present
