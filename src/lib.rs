@@ -200,6 +200,11 @@ impl Default for Aptkit {
 mod tests {
     use super::*;
 
+    use std::sync::Mutex;
+
+    // Tests mutate process env vars; serialize them.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn test_transaction_argv_groups() {
         let mut tx = Transaction::new();
@@ -265,6 +270,7 @@ mod tests {
 
     #[test]
     fn test_backend_not_found() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("SIGMAOS_APT_GET", "/nonexistent/apt-get");
         let kit = Aptkit::new();
         let mut tx = Transaction::new();
@@ -278,6 +284,7 @@ mod tests {
 
     #[test]
     fn test_commit_via_true() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("SIGMAOS_APT_GET", "/bin/true");
         let kit = Aptkit::new();
         let mut tx = Transaction::new();
