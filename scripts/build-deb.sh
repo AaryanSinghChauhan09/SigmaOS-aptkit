@@ -89,7 +89,7 @@ Section: utils
 Priority: optional
 Depends: libc6
 Description: apt transaction engine
- apt transaction engine
+ SigmaOS component: apt transaction engine
 CTL
 
 PKG_DESC="$(sed -n 's/^Description: //p' "${STAGE}/DEBIAN/control" | head -1)"
