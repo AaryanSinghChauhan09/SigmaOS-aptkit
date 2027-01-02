@@ -2,6 +2,7 @@
 
 - [Home](Home.md)
 - [aptkit_Wiki](aptkit_Wiki.md) — SigmaOS-aptkit Component Wiki
+- [Development-Plan](Development-Plan.md) — SigmaOS-aptkit — Development Plan
 - [Regression-matrix](Regression-matrix.md) — SigmaOS-SigmaOS-aptkit — Regression Matrix
 - [SIGMAOS-APTKIT_Wiki](SIGMAOS-APTKIT_Wiki.md) — SigmaOS-SigmaOS-aptkit Component Wiki
 
